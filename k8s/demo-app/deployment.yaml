@@ -1,0 +1,59 @@
+# Two ways to consume Vault, side by side:
+#   1. Vault Agent injector writes short-lived DB credentials to a file
+#      (rendered from a template, renewed automatically).
+#   2. External Secrets Operator provides static config as a normal Secret.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: demo-app
+  namespace: demo-dev
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app
+  namespace: demo-dev
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: demo-app
+  template:
+    metadata:
+      labels:
+        app: demo-app
+      annotations:
+        vault.hashicorp.com/agent-inject: "true"
+        vault.hashicorp.com/role: "demo-app"
+        vault.hashicorp.com/auth-config-audience: "vault"
+        vault.hashicorp.com/agent-inject-secret-db.env: "database/creds/demo-app"
+        vault.hashicorp.com/agent-inject-template-db.env: |
+          {{- with secret "database/creds/demo-app" -}}
+          DB_USERNAME={{ .Data.username }}
+          DB_PASSWORD={{ .Data.password }}
+          {{- end }}
+    spec:
+      serviceAccountName: demo-app
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: nginxinc/nginx-unprivileged:1.27.2
+          envFrom:
+            - secretRef:
+                name: demo-app-config   # from ExternalSecret
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}

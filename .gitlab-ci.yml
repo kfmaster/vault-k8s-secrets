@@ -1,0 +1,27 @@
+# Example: a deploy job gets secrets and AWS credentials from Vault with
+# its GitLab-issued JWT. Nothing is stored in CI/CD variables except VAULT_ADDR.
+
+stages: [validate, deploy]
+
+validate:
+  stage: validate
+  image:
+    name: hashicorp/terraform:1.9
+    entrypoint: [""]
+  script:
+    - cd terraform/vault-config && terraform init -backend=false && terraform validate
+    - cd ../aws-unseal && terraform init -backend=false && terraform validate
+
+deploy-example:
+  stage: deploy
+  image: hashicorp/vault:1.17
+  id_tokens:
+    VAULT_ID_TOKEN:
+      aud: vault
+  script:
+    - export VAULT_TOKEN="$(vault write -field=token auth/jwt-gitlab/login role=ci-deploy jwt=$VAULT_ID_TOKEN)"
+    - export API_KEY="$(vault kv get -field=api_key secret/ci/deploy)"
+    - vault read -format=json aws/creds/ci-deploy > /tmp/aws.json   # 15-minute STS credentials
+    - echo "Deploying with short-lived credentials (lease revoked on expiry)"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
